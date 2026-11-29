@@ -1734,3 +1734,178 @@ pop es
 pop ds
 popa
 ret
+; PutPixel - one pixel into the frame buffer (offset = y*320 + x)
+; in: x, y, colour (stack)   out: frame buffer   changes: none
+PutPixel:
+push bp
+mov bp, sp
+pusha
+push es
+mov es, [bufseg]
+mov di, [bp+6]                  ; y
+mov ax, di
+shl di, 8                       ; y * 256
+shl ax, 6                       ; y * 64
+add di, ax                      ; y * 320
+add di, [bp+8]                  ; + x
+mov al, [bp+4]
+mov [es:di], al
+pop es
+popa
+pop bp
+ret 6
+
+; FillRect - filled rectangle, one block fill per row
+; in: x, y, w, h, colour (stack)   out: frame buffer   changes: none
+FillRect:
+push bp
+mov bp, sp
+pusha
+push es
+mov es, [bufseg]
+mov di, [bp+10]                 ; y
+mov ax, di
+shl di, 8
+shl ax, 6
+add di, ax
+add di, [bp+12]                 ; di = y * 320 + x
+mov al, [bp+4]                  ; colour
+mov dx, [bp+6]                  ; rows
+fr1:
+push di
+mov cx, [bp+8]                  ; width
+rep stosb
+pop di
+add di, 320
+dec dx
+jnz fr1
+pop es
+popa
+pop bp
+ret 10
+
+; DrawBox - black box with a yellow border
+; in: x, y, w, h (stack)   out: frame buffer   changes: none
+DrawBox:
+push bp
+mov bp, sp
+push ax
+push word [bp+10]
+push word [bp+8]
+push word [bp+6]
+push word [bp+4]
+push YELLOW
+call FillRect                   ; outer rectangle = border
+mov ax, [bp+10]
+add ax, 3
+push ax
+mov ax, [bp+8]
+add ax, 3
+push ax
+mov ax, [bp+6]
+sub ax, 6
+push ax
+mov ax, [bp+4]
+sub ax, 6
+push ax
+push BLACK
+call FillRect                   ; inner rectangle
+pop ax
+pop bp
+ret 8
+
+; DrawSprite - 16 pixel wide sprite: transparency, mirroring, clipping
+; in: x, y, address, flags (stack)  flags: bit 0 = mirror,
+;     bit 1 = tall sprite (16 x 32)   changes: none
+DrawSprite:
+push bp
+mov bp, sp
+pusha
+push es
+mov es, [bufseg]
+mov si, [bp+6]                  ; sprite pixels
+mov bx, 1                       ; bx = +1: draw left to right
+test byte [bp+4], 1
+jz ds1
+mov bx, -1                      ; mirrored: right to left
+ds1:
+mov cx, 16
+test byte [bp+4], 2
+jz ds2
+mov cx, 32                      ; tall sprite: 32 rows
+ds2:
+push cx
+mov di, [bp+8]                  ; y of this row
+cmp di, 200
+jae ds6                         ; above or below the screen: skip row
+mov ax, di
+shl di, 8
+shl ax, 6
+add di, ax                      ; di = y * 320
+mov dx, [bp+10]                 ; dx = x of the pixel
+cmp bx, 1
+je ds3
+add dx, 15                      ; mirrored: start at the right side
+ds3:
+add di, dx                      ; di = address of the pixel
+mov cx, 16
+ds4:
+lodsb                           ; colour of the next pixel
+or al, al
+jz ds5                          ; colour 0 is transparent
+cmp dx, 320
+jae ds5                         ; off the left/right edge
+mov [es:di], al                 ; (a negative x is a big unsigned number)
+ds5:
+add dx, bx
+add di, bx
+loop ds4
+jmp ds7
+ds6:
+add si, 16                      ; skip the pixels of this row
+ds7:
+pop cx
+inc word [bp+8]                 ; next screen row
+loop ds2
+pop es
+popa
+pop bp
+ret 8
+
+; DrawChar - one 8 x 8 character from the font, bit by bit
+; in: x, y, colour, character (stack)   out: frame buffer
+DrawChar:
+push bp
+mov bp, sp
+pusha
+push es
+mov es, [bufseg]
+mov si, [bp+4]                  ; character code
+shl si, 3                       ; 8 bytes per character
+add si, font
+mov di, [bp+8]                  ; y
+mov ax, di
+shl di, 8
+shl ax, 6
+add di, ax
+add di, [bp+10]                 ; di = y * 320 + x
+mov al, [bp+6]                  ; colour
+mov dx, 8
+dc1:
+mov ah, [si]                    ; 8 pixels of this row as bits
+inc si
+mov cx, 8
+dc2:
+shl ah, 1                       ; next bit goes into the carry flag
+jnc dc3
+mov [es:di], al
+dc3:
+inc di
+loop dc2
+add di, 320-8
+dec dx
+jnz dc1
+pop es
+popa
+pop bp
+ret 8
