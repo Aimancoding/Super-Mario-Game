@@ -1409,3 +1409,219 @@ popa
 pop bp
 clc
 ret 2
+
+
+; ======================= score ==================================
+; AddScore - adds points to the 32-bit score, limit 999999
+; in: points (stack)   out: scorelo, scorehi   changes: none
+AddScore:
+push bp
+mov bp, sp
+push ax
+mov ax, [bp+4]
+add [scorelo], ax
+adc word [scorehi], 0           ; carry goes into the high word
+cmp word [scorehi], 0x000f      ; 999999 = 0x000F423F
+jb as2
+ja as1
+cmp word [scorelo], 0x423f
+jbe as2
+as1:
+mov word [scorehi], 0x000f
+mov word [scorelo], 0x423f
+as2:
+pop ax
+pop bp
+ret 2
+
+; AddCoin - coin: +200 points, 100 coins give an extra life
+; in: none   out: score, coins, lives   changes: none
+AddCoin:
+push 200
+call AddScore
+inc word [coins]
+cmp word [coins], 100
+jb ac1
+mov word [coins], 0
+call AddLife
+ac1:
+ret
+
+; AddLife - one extra life, never more than 99
+; in: none   out: lives   changes: none
+AddLife:
+cmp word [lives], 99
+jae al1
+inc word [lives]
+al1:
+ret
+
+; StompPoints - points of the stomp chain (11th stomp = 1-UP)
+; in: chain   out: score, chain   changes: none
+StompPoints:
+push bx
+mov bx, [chain]
+cmp bx, 10
+jb sp1
+call AddLife
+jmp sp2
+sp1:
+shl bx, 1                       ; word table
+push word [chainpts+bx]
+call AddScore
+sp2:
+inc word [chain]
+pop bx
+ret
+
+; ======================= drawing ================================
+; DrawGame - draws the level, enemies, Mario and the HUD
+; in: none   out: frame buffer   changes: none
+DrawGame:
+push SKY
+call ClearBuffer
+call DrawMap
+call DrawEntities
+call DrawHero
+call DrawHUD
+push 0
+push 192
+push 320
+push 8
+push BLACK
+call FillRect                   ; bottom 8 rows stay black
+ret
+
+; DrawMap - draws the 20 (+1) visible tile columns
+; in: camx   out: frame buffer   changes: none
+DrawMap:
+pusha
+mov ax, [camx]
+mov si, ax
+shr si, 4                       ; first column = camx / 16
+add si, map+MAP_W               ; address of that column in row 1
+and ax, 15
+neg ax
+mov dx, ax                      ; its screen x = -(camx mod 16)
+mov cx, 21
+dm1:
+mov di, si
+mov bx, 1                       ; rows 1 to 11 (row 0 is the HUD)
+dm2:
+mov al, [di]
+xor ah, ah
+push dx
+push bx
+push ax
+call DrawTile
+add di, MAP_W                   ; same column, next row
+inc bx
+cmp bx, MAP_H
+jb dm2
+add dx, 16
+inc si
+loop dm1
+popa
+ret
+
+; DrawTile - draws one map tile
+; in: screen x, row, tile code (stack)   out: frame buffer
+DrawTile:
+push bp
+mov bp, sp
+pusha
+mov bx, [bp+4]                  ; tile code
+or bx, bx
+jz dt3                          ; sky: nothing to draw
+mov di, [bp+6]
+shl di, 4                       ; y = row * 16
+mov dx, [bp+8]                  ; screen x
+cmp bx, T_COIN
+jae dt2                         ; coin and pole have transparent pixels
+cmp byte [tilemir+bx], 0
+jne dt2                         ; mirrored tile
+cmp dx, 320-16
+ja dt2                          ; not fully on the screen
+push es                         ; fast way: copy rows with block moves
+mov es, [bufseg]
+mov ax, di
+shl di, 8
+shl ax, 6
+add di, ax
+add di, dx                      ; di = y * 320 + x
+shl bx, 1
+mov si, [tilespr+bx]
+mov dx, 16
+dt1:
+mov cx, 8
+rep movsw                       ; one row = 16 pixels = 8 words
+add di, 320-16                  ; start of the next row
+dec dx
+jnz dt1
+pop es
+jmp dt3
+dt2:
+push dx                         ; slow way: DrawSprite with clipping
+push di
+mov al, [tilemir+bx]
+xor ah, ah
+shl bx, 1
+push word [tilespr+bx]
+push ax
+call DrawSprite
+dt3:
+popa
+pop bp
+ret 6
+
+; DrawEntities - enemies, shells, mushrooms and the popping coin
+; in: enemies, camx   out: frame buffer   changes: none
+DrawEntities:
+pusha
+mov si, enemies
+mov cx, MAXEN
+de1:
+mov bl, [si+E_TYPE]
+or bl, bl
+jz de4
+test bl, 0x80
+jnz de4                         ; waiting enemies are off the screen
+mov ax, [si+E_X]
+sub ax, [camx]                  ; screen x = world x - camera x
+cmp ax, -16
+jle de4
+cmp ax, 320
+jge de4
+mov dx, 0                       ; sprites look left; mirror if moving right
+cmp word [si+E_VX], 0
+jle de2
+mov dx, 1
+de2:
+cmp bl, EN_GOOMBA
+jne de3
+mov dx, [frame]                 ; Goomba walks: mirror every 8 frames
+shr dx, 3
+and dx, 1
+de3:
+xor bh, bh
+shl bx, 1
+push ax
+push word [si+E_Y]
+push word [enspr+bx]
+push dx
+call DrawSprite
+de4:
+add si, ESIZE
+loop de1
+cmp word [poptime], 0
+je de5
+mov ax, [popx]
+sub ax, [camx]
+push ax
+push word [popy]
+push spr_coin
+push 0
+call DrawSprite
+de5:
+popa
+ret
