@@ -416,3 +416,195 @@ mov ax, GOOMBAV
 cmp byte [di+E_TYPE], EN_KOOPA+0x80
 jne rl2
 mov ax, KOOPAV
+rl2:
+mov [di+E_VX], ax               ; enemies walk to the left
+add di, ESIZE
+jmp rl1
+rl3:
+mov word [hero+E_X], 32         ; Mario at the level start, Small
+mov word [hero+E_Y], 144
+mov word [hero+E_H], 16
+mov word [hp], 1
+mov word [camx], 0
+mov word [gtime], 300
+mov word [secticks], 0
+mov word [invuln], 0
+mov word [chain], 0
+mov word [facing], 0
+mov word [poptime], 0
+mov word [hidehero], 0
+mov byte [touchflag], 0
+mov byte [jumplock], 1
+mov byte [lastkey], 0
+popa
+ret
+
+; PlayUpd - one frame of the game (order of Section 5.13)
+; in: keys   out: game variables   changes: none
+PlayUpd:
+pusha
+mov al, [lastkey]
+cmp al, K_P
+jne pu1
+mov word [state], ST_PAUSE
+jmp pu4
+pu1:
+cmp al, K_ESC
+jne pu2
+mov word [state], ST_TITLE
+jmp pu4
+pu2:
+cmp al, K_T
+jne pu3
+mov word [gtime], 5             ; debug key T: 5 seconds left
+jmp pu4
+pu3:
+cmp al, K_C
+jne pu5
+mov word [coins], 99            ; debug key C: 99 coins
+pu4:
+mov byte [lastkey], 0
+cmp word [state], ST_PLAY
+jne pu9
+pu5:
+call UpdateMario
+call UpdateEnemies
+call HeroVsEnemies
+cmp word [state], ST_PLAY       ; Mario may have died
+jne pu9
+call UpdateClock
+cmp word [state], ST_PLAY
+jne pu9
+cmp word [hero+E_Y], MAP_H*16   ; top of Mario below the map: pit
+jl pu6
+push 0
+call StartDeath
+jmp pu9
+pu6:
+cmp byte [touchflag], 0
+je pu7
+call StartWin
+jmp pu9
+pu7:
+call UpdateCamera
+pu9:
+popa
+ret
+
+; PauseUpd - P resumes the game, Esc goes back to the title
+; in: lastkey   out: state   changes: none
+PauseUpd:
+pusha
+mov al, [lastkey]
+mov byte [lastkey], 0
+cmp al, K_P
+jne pa1
+mov word [state], ST_PLAY
+pa1:
+cmp al, K_ESC
+jne pa2
+mov word [state], ST_TITLE
+pa2:
+popa
+ret
+
+; PauseDraw - frozen game picture with a PAUSED box
+; in: none   out: frame buffer   changes: none
+PauseDraw:
+call DrawGame
+push 76
+push 76
+push 168
+push 44
+call DrawBox
+push pause_list
+call DrawList
+ret
+
+; DyingUpd - death animation: Mario falls with gravity, no collisions
+; in: timer   out: state   changes: none
+DyingUpd:
+pusha
+mov byte [lastkey], 0
+mov ax, [hero+E_VY]
+add ax, GRAVITY
+mov [hero+E_VY], ax
+cwd
+add [hero+E_YF], ax             ; 8.8 speed added to the position
+adc [hero+E_Y+1], dl
+dec word [timer]
+jnz dy1
+dec word [lives]
+mov word [state], ST_OVER
+cmp word [lives], 0
+je dy1
+mov word [state], ST_LOST
+mov word [timer], 60            ; life-lost screen for 2 seconds
+dy1:
+popa
+ret
+
+; LostUpd - after 2 seconds the level restarts
+; in: timer   out: state   changes: none
+LostUpd:
+dec word [timer]
+jnz lu1
+call ResetLevel
+mov word [state], ST_PLAY
+lu1:
+ret
+
+; LostDraw - black screen with the world name and lives left
+; in: lives   out: frame buffer   changes: none
+LostDraw:
+push BLACK
+call ClearBuffer
+push 100
+push 56
+push 120
+push 68
+call DrawBox
+push 128
+push 92
+push spr_mstand
+push 0
+call DrawSprite
+push lost_list
+call DrawList
+ret
+
+; WinUpd - Mario slides down the pole, then enters the castle
+; in: timer   out: state, score   changes: none
+WinUpd:
+pusha
+mov byte [lastkey], 0
+mov ax, [hero+E_Y]
+add ax, [hero+E_H]              ; ax = feet
+cmp ax, 144
+jge wu1
+add word [hero+E_Y], 3          ; slide down to the base block
+jmp wu2
+wu1:
+mov word [hidehero], 1          ; Mario has gone into the castle
+dec word [timer]
+jnz wu2
+mov ax, [gtime]
+mov bx, 50
+mul bx                          ; time bonus = seconds left x 50
+mov [bonus], ax
+push ax
+call AddScore
+mov word [state], ST_DONE
+wu2:
+popa
+ret
+
+; EnterUpd - Enter returns to the title (level complete, game over)
+; in: lastkey   out: state   changes: none
+EnterUpd:
+cmp byte [lastkey], K_ENTER
+jne eu1
+mov word [state], ST_TITLE
+eu1:
+mov byte [lastkey], 0
+ret
