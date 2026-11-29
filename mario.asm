@@ -608,3 +608,195 @@ mov word [state], ST_TITLE
 eu1:
 mov byte [lastkey], 0
 ret
+; DoneDraw - level complete screen with the time bonus
+; in: none   out: frame buffer   changes: none
+DoneDraw:
+push BLACK
+call ClearBuffer
+push 40
+push 30
+push 240
+push 140
+call DrawBox
+push done_list
+call DrawList
+ret
+
+; OverDraw - game over screen with the final score
+; in: none   out: frame buffer   changes: none
+OverDraw:
+push BLACK
+call ClearBuffer
+push 60
+push 60
+push 200
+push 80
+call DrawBox
+push over_list
+call DrawList
+ret
+
+; ======================= Mario ==================================
+; UpdateMario - keys, speed, jump, movement with tile collision
+; in: keys   out: hero record   changes: none
+UpdateMario:
+pusha
+; ---- horizontal speed ----
+mov bx, MAXWALK                 ; bx = speed limit
+cmp byte [keys+K_SHIFT], 0
+je um1
+mov bx, MAXRUN                  ; Shift held: run
+um1:
+mov ax, [hero+E_VX]
+cmp byte [keys+K_RIGHT], 0
+je um2
+mov word [facing], 0
+add ax, ACCEL
+cmp ax, 0
+jge um6
+add ax, ACCEL                   ; still moving left: brake faster
+jmp um6
+um2:
+cmp byte [keys+K_LEFT], 0
+je um3
+mov word [facing], 1
+sub ax, ACCEL
+cmp ax, 0
+jle um6
+sub ax, ACCEL                   ; still moving right: brake faster
+jmp um6
+um3:
+cmp ax, 0                       ; no direction key: friction
+je um6
+jl um4
+sub ax, FRICTION
+jge um6
+xor ax, ax
+jmp um6
+um4:
+add ax, FRICTION
+jle um6
+xor ax, ax
+um6:
+cmp ax, bx                      ; limit the speed to -bx .. +bx
+jle um7
+mov ax, bx
+um7:
+neg bx
+cmp ax, bx
+jge um8
+mov ax, bx
+um8:
+mov [hero+E_VX], ax
+; ---- jump: only from the ground, Space released between jumps ----
+cmp byte [keys+K_SPACE], 0
+jne um9
+mov byte [jumplock], 0
+cmp word [hero+E_VY], JUMPCUT   ; Space released while rising fast:
+jge um10
+mov word [hero+E_VY], JUMPCUT   ; cut the jump (variable height)
+jmp um10
+um9:
+cmp byte [jumplock], 0
+jne um10
+cmp byte [hero+E_GND], 0
+je um10                         ; no double jump
+mov word [hero+E_VY], JUMPV
+mov byte [jumplock], 1
+um10:
+; ---- move one axis at a time ----
+mov ax, [hero+E_Y]
+mov [oldy], ax                  ; kept for the stomp test
+push hero
+call MoveX
+jnc um11
+mov word [hero+E_VX], 0         ; wall in front
+um11:
+push hero
+call MoveY
+jnc um12
+mov ax, [hero+E_X]              ; head hit a tile: trigger the block
+add ax, 8                       ; above the centre of the head
+push ax
+mov ax, [hero+E_Y]
+dec ax
+push ax
+call HitBlock
+um12:
+cmp byte [hero+E_GND], 0
+je um13
+mov word [chain], 0             ; landing resets the stomp chain
+um13:
+cmp word [hero+E_X], LEVEL_PX-16
+jle um14
+mov word [hero+E_X], LEVEL_PX-16  ; right end of the level
+mov word [hero+E_VX], 0
+um14:
+; ---- coins and flag pole at the four corners of the hitbox ----
+mov ax, [hero+E_X]
+add ax, 2
+mov bx, [hero+E_Y]
+push ax
+push bx
+call CheckPoint
+add ax, 11
+push ax
+push bx
+call CheckPoint
+add bx, [hero+E_H]
+dec bx
+push ax
+push bx
+call CheckPoint
+sub ax, 11
+push ax
+push bx
+call CheckPoint
+popa
+ret
+
+; CheckPoint - collects a coin or touches the pole at one point
+; in: px, py (stack)   out: map, touchflag, flagx   changes: none
+CheckPoint:
+push bp
+mov bp, sp
+pusha
+push word [bp+6]
+push word [bp+4]
+call GetTile                    ; ax = tile, bx = map index
+cmp al, T_COIN
+jne cp1
+mov byte [map+bx], T_SKY        ; the coin disappears from the map
+call AddCoin
+jmp cp2
+cp1:
+cmp al, T_POLE
+jb cp2
+mov byte [touchflag], 1         ; flag pole (tile 12 or 13)
+mov ax, [bp+6]
+and ax, 0xfff0
+mov [flagx], ax                 ; x of the pole tile
+cp2:
+popa
+pop bp
+ret 4
+
+; HitBlock - a block is hit from below by Mario's head
+; in: px, py (stack)   out: map, score   changes: none
+HitBlock:
+push bp
+mov bp, sp
+pusha
+push word [bp+6]
+push word [bp+4]
+call GetTile                    ; ax = tile, bx = map index
+cmp al, T_QMUSH
+je hb3                          ; mushroom block: code after the exit
+cmp al, T_BRICK
+jne hb1
+cmp word [hp], 2
+jne hb9                         ; Small Mario only bumps the brick
+mov byte [map+bx], T_SKY        ; Super Mario breaks it
+push 50
+call AddScore
+jmp hb9
