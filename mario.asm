@@ -350,3 +350,69 @@ push 120
 push 84
 push ax
 push s_start
+call DrawString
+push 144
+push 100
+push bx
+push s_exit
+call DrawString
+push 104
+push dx
+push YELLOW
+push '>'
+call DrawChar
+push 48                         ; Mario and a Goomba on the ground
+push 144
+push spr_mstand
+push 0
+call DrawSprite
+push 256
+push 144
+push spr_goomba
+push 0
+call DrawSprite
+popa
+ret
+
+; NewGame - score, coins and lives for a new game, then the level
+; in: none   out: game variables   changes: none
+NewGame:
+mov word [scorelo], 0
+mov word [scorehi], 0
+mov word [coins], 0
+mov word [lives], 3
+call ResetLevel
+mov word [state], ST_PLAY
+ret
+
+; ResetLevel - map, enemies, Mario, camera and clock for a new life
+; in: none   out: level variables   changes: none
+ResetLevel:
+pusha
+mov si, map_orig                ; working map = original map
+mov di, map
+mov cx, MAP_W*MAP_H
+rep movsb                       ; one block move restores every block
+mov di, enemies                 ; empty the enemy table
+mov cx, MAXEN*ESIZE/2
+xor ax, ax
+rep stosw
+mov di, hero                    ; empty Mario's record
+mov cx, ESIZE/2
+rep stosw
+mov si, enstart                 ; place the enemies from the start table
+mov di, enemies
+rl1:
+lodsw                           ; type (0 = end of the table)
+or ax, ax
+jz rl3
+or al, 0x80                     ; waiting until the camera comes near
+mov [di+E_TYPE], al
+lodsw
+mov [di+E_X], ax
+mov word [di+E_Y], 144          ; standing on the ground (row 9)
+mov word [di+E_H], 16
+mov ax, GOOMBAV
+cmp byte [di+E_TYPE], EN_KOOPA+0x80
+jne rl2
+mov ax, KOOPAV
