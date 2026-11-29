@@ -1625,3 +1625,112 @@ call DrawSprite
 de5:
 popa
 ret
+
+
+; DrawHero - Mario with the pose for his movement (blinks if hurt)
+; in: hero, hp, facing   out: frame buffer   changes: none
+DrawHero:
+pusha
+cmp word [hidehero], 0
+jne dh9
+cmp word [invuln], 0
+je dh1
+test word [frame], 2
+jnz dh9                         ; blinking: skip some frames
+dh1:
+mov si, 0                       ; pose: 0 stand, 1 run, 2 jump
+cmp byte [hero+E_GND], 0
+jne dh2
+mov si, 2
+jmp dh3
+dh2:
+cmp word [hero+E_VX], 0
+je dh3
+test word [frame], 4
+jz dh3                          ; running: change the frame every 4
+mov si, 1
+dh3:
+shl si, 1
+mov ax, [facing]                ; bit 0: mirror when facing left
+cmp word [hp], 2
+jne dh4
+or ax, 2                        ; bit 1: Super Mario is 16 x 32
+add si, 6
+dh4:
+mov bx, [hero+E_X]
+sub bx, [camx]
+push bx
+push word [hero+E_Y]
+push word [herospr+si]
+push ax
+call DrawSprite
+dh9:
+popa
+ret
+
+; DrawHUD - score, coins, world, time, lives and health hearts
+; in: none   out: frame buffer   changes: none
+DrawHUD:
+push ax
+push 0
+push 0
+push 320
+push 16
+push BLACK
+call FillRect
+push hud_list
+call DrawList
+push 280                        ; heart 1 (character 3 of the font)
+push 8
+push RED
+push 3
+call DrawChar
+mov ax, GREY                    ; heart 2 is filled for Super Mario
+cmp word [hp], 2
+jne hu1
+mov ax, RED
+hu1:
+push 288
+push 8
+push ax
+push 3
+call DrawChar
+pop ax
+ret
+
+; ======================= graphics routines ======================
+; ClearBuffer - fills the whole frame buffer with one colour
+; in: colour (stack)   out: frame buffer   changes: none
+ClearBuffer:
+push bp
+mov bp, sp
+pusha
+push es
+mov es, [bufseg]
+xor di, di
+mov al, [bp+4]
+mov ah, al                      ; two pixels in one word
+mov cx, 32000
+rep stosw                       ; 64000 bytes in one block fill
+pop es
+popa
+pop bp
+ret 2
+
+; CopyBuffer - copies the frame buffer to video memory (0xA000)
+; in: none   out: screen   changes: none
+CopyBuffer:
+pusha
+push ds
+push es
+mov ax, 0xa000
+mov es, ax
+mov ds, [bufseg]                ; ds:si = buffer, es:di = screen
+xor si, si
+xor di, di
+mov cx, 32000
+rep movsw                       ; one block move of 64000 bytes
+pop es
+pop ds
+popa
+ret
