@@ -1013,3 +1013,192 @@ mov word [timer], 30            ; 1 second walking into the castle
 mov word [state], ST_WIN
 popa
 ret
+
+; UpdateClock - level clock, blink timer and the popping coin
+; in: none   out: gtime, invuln   changes: none
+UpdateClock:
+cmp word [invuln], 0
+je uk1
+dec word [invuln]
+uk1:
+cmp word [poptime], 0
+je uk2
+dec word [poptime]
+sub word [popy], 2              ; popping coin moves up
+uk2:
+inc word [secticks]
+cmp word [secticks], 30         ; 30 ticks = 1 second
+jb uk3
+mov word [secticks], 0
+dec word [gtime]
+jnz uk3
+push DIEV                       ; time is up: Mario dies
+call StartDeath
+uk3:
+ret
+
+; UpdateCamera - follows Mario after the middle, never moves back
+; in: hero   out: camx   changes: none
+UpdateCamera:
+push ax
+mov ax, [hero+E_X]
+sub ax, 160                     ; camera that keeps Mario at x 160
+cmp ax, CAM_MAX
+jle uc1
+mov ax, CAM_MAX                 ; end of the level
+uc1:
+cmp ax, [camx]
+jle uc2                         ; never move the camera to the left
+mov [camx], ax
+uc2:
+mov ax, [camx]
+cmp [hero+E_X], ax
+jge uc3
+mov [hero+E_X], ax              ; invisible wall at the left edge
+mov word [hero+E_VX], 0
+uc3:
+pop ax
+ret
+
+; ======================= enemies ================================
+; UpdateEnemies - updates every record of the enemy table
+; in: enemies   out: enemies   changes: none
+UpdateEnemies:
+pusha
+mov si, enemies
+mov cx, MAXEN
+ue0:
+push si
+call UpdateEnemy
+add si, ESIZE                   ; next record
+loop ue0
+popa
+ret
+
+; UpdateEnemy - moves one Goomba, Koopa, shell or mushroom
+; in: record (stack)   out: record   changes: none
+UpdateEnemy:
+push bp
+mov bp, sp
+pusha
+mov si, [bp+4]
+mov al, [si+E_TYPE]
+or al, al
+jz ue9                          ; empty slot
+test al, 0x80
+jz ue2
+mov ax, [camx]                  ; waiting: start walking when within
+add ax, 320+16                  ; one tile of the screen
+cmp [si+E_X], ax
+jg ue9
+and byte [si+E_TYPE], 0x7f      ; clear the waiting bit
+ue2:
+mov al, [si+E_TYPE]
+cmp al, EN_FLAT
+jne ue3
+dec word [si+E_TIM]             ; flat Goomba disappears after 1 s
+jnz ue9
+mov byte [si+E_TYPE], 0
+jmp ue9
+ue3:
+cmp word [si+E_TIM], 0          ; shell kick grace frames
+je ue4
+dec word [si+E_TIM]
+ue4:
+cmp al, EN_KOOPA                ; Koopa turns around at platform edges
+jne ue6
+cmp byte [si+E_GND], 0
+je ue6
+mov ax, [si+E_X]
+add ax, 15                      ; ground just ahead of the front foot
+cmp word [si+E_VX], 0
+jg ue5
+sub ax, 15
+ue5:
+mov bx, [si+E_Y]
+add bx, 16
+push ax
+push bx
+call SolidAt
+jc ue6
+neg word [si+E_VX]              ; no ground ahead: turn around
+ue6:
+push si
+call MoveX
+jnc ue7
+neg word [si+E_VX]              ; wall: turn around
+ue7:
+push si
+call MoveY
+push si
+call EnemyContacts
+cmp word [si+E_Y], 200          ; fell below the map: remove
+jge ue8
+mov ax, [camx]
+sub ax, 48
+cmp [si+E_X], ax                ; far left of the screen: remove
+jg ue9
+ue8:
+mov byte [si+E_TYPE], 0
+ue9:
+popa
+pop bp
+ret 2
+
+; EnemyContacts - walkers turn at each other, a sliding shell kills
+; in: entity record (stack)   out: enemies, score   changes: none
+EnemyContacts:
+push bp
+mov bp, sp
+pusha
+mov si, [bp+4]
+mov al, [si+E_TYPE]
+cmp al, EN_SHELL
+jne ec1
+cmp word [si+E_VX], 0
+je ec9                          ; a still shell does nothing
+jmp ec2
+ec1:
+cmp al, EN_KOOPA
+ja ec9                          ; only Goomba (1) and Koopa (2) walk
+ec2:
+mov di, enemies
+mov cx, MAXEN
+ec3:
+cmp di, si
+je ec8                          ; do not test against itself
+mov al, [di+E_TYPE]
+cmp al, EN_GOOMBA
+je ec4
+cmp al, EN_KOOPA
+jne ec8
+ec4:
+push si
+push di
+call Overlap
+jnc ec8
+cmp byte [si+E_TYPE], EN_SHELL
+jne ec5
+mov byte [di+E_TYPE], 0         ; the shell knocks the enemy out
+push 500
+call AddScore
+jmp ec8
+ec5:
+mov ax, [si+E_VX]               ; walk away from the other enemy
+or ax, ax
+jns ec6
+neg ax                          ; ax = speed without sign
+ec6:
+mov bx, [si+E_X]
+cmp bx, [di+E_X]
+jge ec7                         ; we are on the right: go right
+neg ax
+ec7:
+mov [si+E_VX], ax
+ec8:
+add di, ESIZE
+loop ec3
+ec9:
+popa
+pop bp
+ret 2
