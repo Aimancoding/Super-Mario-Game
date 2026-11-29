@@ -800,3 +800,216 @@ mov byte [map+bx], T_SKY        ; Super Mario breaks it
 push 50
 call AddScore
 jmp hb9
+hb1:
+cmp al, T_QCOIN
+jne hb9
+mov byte [map+bx], T_EMPTY
+call AddCoin
+mov ax, [bp+6]                  ; coin pops out above the block
+and ax, 0xfff0
+mov [popx], ax
+mov ax, [bp+4]
+and ax, 0xfff0
+sub ax, 16
+mov [popy], ax
+mov word [poptime], 10
+hb9:
+popa
+pop bp
+ret 4
+hb3:
+mov byte [map+bx], T_EMPTY
+mov si, enemies                 ; find a free slot for the mushroom
+mov cx, MAXEN
+hb4:
+cmp byte [si+E_TYPE], 0
+je hb5
+add si, ESIZE
+loop hb4
+jmp hb9                         ; table full: no mushroom
+hb5:
+mov di, si                      ; clear the record
+mov cx, ESIZE/2
+xor ax, ax
+rep stosw
+mov byte [si+E_TYPE], EN_MUSH
+mov ax, [bp+6]
+and ax, 0xfff0
+mov [si+E_X], ax
+mov ax, [bp+4]
+and ax, 0xfff0
+sub ax, 16                      ; on top of the block
+mov [si+E_Y], ax
+mov word [si+E_VX], MUSHV
+mov word [si+E_H], 16
+jmp hb9
+
+; HeroVsEnemies - tests Mario against every record of the table
+; in: hero, enemies   out: game variables   changes: none
+HeroVsEnemies:
+pusha
+mov ax, [hero+E_VY]             ; speed before any bounce of this frame
+mov si, enemies
+mov cx, MAXEN
+hv1:
+push si
+push ax
+call HeroVsOne
+add si, ESIZE
+loop hv1
+popa
+ret
+
+; HeroVsOne - stomp, kick, damage or mushroom for one record
+; in: record, Mario's y speed (stack)   out: game variables
+HeroVsOne:
+push bp
+mov bp, sp
+pusha
+mov si, [bp+6]                  ; the record
+mov al, [si+E_TYPE]
+cmp al, EN_FLAT
+je ho_end                       ; flat Goomba cannot be touched
+or al, al
+jz ho_end                       ; empty slot
+test al, 0x80
+jnz ho_end                      ; still waiting
+push hero
+push si
+call Overlap
+jc ho1
+ho_end:
+popa
+pop bp
+ret 4
+ho1:
+cmp al, EN_MUSH
+jne ho2
+mov byte [si+E_TYPE], 0         ; mushroom: +1000, Small becomes Super
+push 1000
+call AddScore
+cmp word [hp], 2
+je ho_end
+mov word [hp], 2
+mov word [hero+E_H], 32
+sub word [hero+E_Y], 16         ; feet stay at the same place
+jmp ho_end
+ho2:
+cmp word [bp+4], 0              ; stomp test: Mario falling, and his
+jle ho_side                     ; feet were above the upper half of the
+mov ax, [oldy]                  ; enemy in the previous frame
+add ax, [hero+E_H]
+mov dx, [si+E_Y]
+add dx, 8
+cmp ax, dx
+jg ho_side
+cmp byte [si+E_TYPE], EN_SHELL
+jne ho3
+cmp word [si+E_VX], 0
+je ho_kick                      ; stomping a still shell kicks it
+mov word [si+E_VX], 0           ; stomping a sliding shell stops it
+jmp ho5
+ho3:
+cmp byte [si+E_TYPE], EN_GOOMBA
+jne ho4
+mov byte [si+E_TYPE], EN_FLAT
+mov word [si+E_TIM], 30         ; flat for 1 second
+jmp ho5
+ho4:
+mov byte [si+E_TYPE], EN_SHELL  ; Koopa goes into its shell
+mov word [si+E_VX], 0
+ho5:
+call StompPoints
+mov ax, BOUNCE
+cmp byte [keys+K_SPACE], 0
+je ho6
+mov ax, JUMPV                   ; jump key held: higher bounce
+ho6:
+mov [hero+E_VY], ax
+jmp ho_end
+ho_kick:
+push 400
+call AddScore
+mov word [si+E_TIM], 8          ; shell ignores Mario for 8 frames
+mov ax, SHELLV
+mov bx, [hero+E_X]
+cmp bx, [si+E_X]
+jle ho7                         ; Mario on the left: slide right
+neg ax
+ho7:
+mov [si+E_VX], ax
+jmp ho_end
+ho_side:
+cmp byte [si+E_TYPE], EN_SHELL
+jne ho8
+cmp word [si+E_TIM], 0
+jne ho9                         ; just kicked: no damage
+cmp word [si+E_VX], 0
+je ho_kick                      ; touching a still shell kicks it
+ho8:
+cmp word [invuln], 0
+jne ho9                         ; blinking: no damage
+call HurtMario
+ho9:
+jmp ho_end
+
+; HurtMario - Super becomes Small and blinks, Small Mario dies
+; in: hp   out: hp, state   changes: none
+HurtMario:
+pusha
+cmp word [state], ST_PLAY
+jne hm2                         ; already dying
+cmp word [hp], 2
+jne hm1
+mov word [hp], 1
+mov word [hero+E_H], 16
+add word [hero+E_Y], 16         ; feet stay at the same place
+mov word [invuln], INV_TIME
+jmp hm2
+hm1:
+push DIEV
+call StartDeath
+hm2:
+popa
+ret
+
+; StartDeath - freezes the game and starts the death animation
+; in: y speed of the hop (stack)   out: state   changes: none
+StartDeath:
+push bp
+mov bp, sp
+push ax
+mov ax, [bp+4]
+mov [hero+E_VY], ax
+mov word [hero+E_VX], 0
+mov byte [hero+E_GND], 0        ; jumping pose
+mov word [invuln], 0
+mov word [timer], 50            ; about 1.5 seconds
+mov word [state], ST_DYING
+pop ax
+pop bp
+ret 2
+
+; StartWin - flag points by the height of Mario's feet
+; in: hero, flagx   out: score, state   changes: none
+StartWin:
+pusha
+mov bx, [hero+E_Y]
+add bx, [hero+E_H]
+dec bx                          ; bottom edge of Mario
+sar bx, 4                       ; map row of the feet
+cmp bx, 9
+jle sw1
+mov bx, 9
+sw1:
+shl bx, 1
+push word [flagpts+bx]
+call AddScore
+mov ax, [flagx]
+sub ax, 6                       ; Mario holds the pole
+mov [hero+E_X], ax
+mov word [hero+E_VX], 0
+mov word [timer], 30            ; 1 second walking into the castle
+mov word [state], ST_WIN
+popa
+ret
